@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dogfight Aereo 3D</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #02050a;
+      font-family: "Roboto", "Segoe UI", sans-serif;
+      color: #8cffd3;
+    }
+    #hud {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+    }
+    .crosshair {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 32px;
+      height: 32px;
+      transform: translate(-50%, -50%);
+      border: 1px solid rgba(140, 255, 211, 0.7);
+      border-radius: 50%;
+      box-shadow: 0 0 10px rgba(140, 255, 211, 0.4);
+    }
+    .crosshair::before,
+    .crosshair::after {
+      content: "";
+      position: absolute;
+      background: rgba(140, 255, 211, 0.7);
+    }
+    .crosshair::before {
+      width: 2px;
+      height: 18px;
+      top: 7px;
+      left: 15px;
+    }
+    .crosshair::after {
+      height: 2px;
+      width: 18px;
+      top: 15px;
+      left: 7px;
+    }
+    .hud-panel {
+      position: absolute;
+      bottom: 24px;
+      left: 24px;
+      display: grid;
+      gap: 8px;
+      font-size: 14px;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+      background: rgba(0, 15, 20, 0.55);
+      padding: 12px 16px;
+      border: 1px solid rgba(140, 255, 211, 0.35);
+      border-radius: 6px;
+      box-shadow: 0 0 12px rgba(20, 120, 120, 0.25);
+    }
+    .hud-panel span {
+      color: #b6ffe4;
+      font-weight: 600;
+    }
+    .health {
+      position: absolute;
+      top: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 280px;
+      height: 12px;
+      border: 1px solid rgba(140, 255, 211, 0.5);
+      background: rgba(0, 20, 20, 0.6);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .health-fill {
+      height: 100%;
+      width: 100%;
+      background: linear-gradient(90deg, #5dff9f, #1cb5ff);
+      transition: width 0.2s ease;
+    }
+    #instructions {
+      position: absolute;
+      right: 24px;
+      bottom: 24px;
+      width: 240px;
+      font-size: 12px;
+      line-height: 1.4;
+      background: rgba(0, 15, 20, 0.55);
+      padding: 12px 16px;
+      border: 1px solid rgba(140, 255, 211, 0.35);
+      border-radius: 6px;
+      text-transform: uppercase;
+    }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <div class="crosshair"></div>
+    <div class="health"><div class="health-fill" id="healthFill"></div></div>
+    <div class="hud-panel">
+      <div>ALT: <span id="altitude">0000</span> M</div>
+      <div>IAS: <span id="speed">000</span> KM/H</div>
+    </div>
+    <div id="instructions">
+      <div>MOUSE: PITCH/ROLL</div>
+      <div>W/S: THROTTLE</div>
+      <div>LMB: FUOCO</div>
+    </div>
+  </div>
+  <script type="module">
+    import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js";
+
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.Fog(0x02050a, 120, 520);
+
+    const camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.1, 1000);
+    camera.position.set(0, 6, 12);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    document.body.appendChild(renderer.domElement);
+
+    const ambient = new THREE.AmbientLight(0x8cc7ff, 0.4);
+    scene.add(ambient);
+    const sun = new THREE.DirectionalLight(0xffffff, 0.9);
+    sun.position.set(80, 120, 40);
+    scene.add(sun);
+
+    const player = {
+      object: new THREE.Group(),
+      velocity: new THREE.Vector3(),
+      throttle: 0.4,
+      health: 100,
+      pitchSpeed: 0,
+      rollSpeed: 0
+    };
+
+    const fuselage = new THREE.Mesh(
+      new THREE.ConeGeometry(0.6, 3.2, 8),
+      new THREE.MeshStandardMaterial({ color: 0x6ed6ff, flatShading: true })
+    );
+    fuselage.rotation.x = Math.PI / 2;
+    player.object.add(fuselage);
+
+    const wing = new THREE.Mesh(
+      new THREE.BoxGeometry(2.8, 0.1, 0.6),
+      new THREE.MeshStandardMaterial({ color: 0x0b3b52, flatShading: true })
+    );
+    wing.position.set(0, 0, 0.2);
+    player.object.add(wing);
+
+    scene.add(player.object);
+
+    const terrainSize = 320;
+    const terrainSegments = 128;
+    const terrainGeometry = new THREE.PlaneGeometry(terrainSize, terrainSize, terrainSegments, terrainSegments);
+    terrainGeometry.rotateX(-Math.PI / 2);
+    const terrainMaterial = new THREE.MeshStandardMaterial({
+      color: 0x0e3340,
+      flatShading: true,
+      side: THREE.DoubleSide
+    });
+    const terrain = new THREE.Mesh(terrainGeometry, terrainMaterial);
+    terrain.receiveShadow = true;
+    scene.add(terrain);
+
+    const noiseSeed = Math.random() * 1000;
+    const perlin = (() => {
+      const perm = new Uint8Array(512);
+      const p = new Uint8Array(256);
+      for (let i = 0; i < 256; i++) p[i] = i;
+      for (let i = 255; i > 0; i--) {
+        const n = Math.floor(Math.random() * (i + 1));
+        [p[i], p[n]] = [p[n], p[i]];
+      }
+      for (let i = 0; i < 512; i++) perm[i] = p[i & 255];
+      const grad = (hash, x, y) => {
+        const h = hash & 3;
+        const u = h < 2 ? x : y;
+        const v = h < 2 ? y : x;
+        return ((h & 1) === 0 ? u : -u) + ((h & 2) === 0 ? v : -v);
+      };
+      const fade = (t) => t * t * t * (t * (t * 6 - 15) + 10);
+      const lerp = (a, b, t) => a + (b - a) * t;
+      return (x, y) => {
+        const xi = Math.floor(x) & 255;
+        const yi = Math.floor(y) & 255;
+        const xf = x - Math.floor(x);
+        const yf = y - Math.floor(y);
+        const u = fade(xf);
+        const v = fade(yf);
+        const aa = perm[xi + perm[yi]];
+        const ab = perm[xi + perm[yi + 1]];
+        const ba = perm[xi + 1 + perm[yi]];
+        const bb = perm[xi + 1 + perm[yi + 1]];
+        const x1 = lerp(grad(aa, xf, yf), grad(ba, xf - 1, yf), u);
+        const x2 = lerp(grad(ab, xf, yf - 1), grad(bb, xf - 1, yf - 1), u);
+        return (lerp(x1, x2, v) + 1) / 2;
+      };
+    })();
+
+    const terrainOffsets = { x: 0, z: 0 };
+    const updateTerrain = (centerX, centerZ) => {
+      terrain.position.set(centerX, 0, centerZ);
+      const position = terrainGeometry.attributes.position;
+      for (let i = 0; i < position.count; i++) {
+        const x = position.getX(i) + centerX;
+        const z = position.getZ(i) + centerZ;
+        const nx = (x + noiseSeed) * 0.015;
+        const nz = (z + noiseSeed) * 0.015;
+        const height = perlin(nx, nz) * 18 + perlin(nx * 2.2, nz * 2.2) * 6;
+        position.setY(i, height - 12);
+      }
+      position.needsUpdate = true;
+      terrainGeometry.computeVertexNormals();
+    };
+
+    const bullets = [];
+    const bulletGeometry = new THREE.SphereGeometry(0.12, 8, 8);
+    const bulletMaterial = new THREE.MeshBasicMaterial({ color: 0xfff5b1 });
+
+    const enemies = [];
+    const enemyGeometry = new THREE.BoxGeometry(1.4, 0.5, 2.4);
+    const enemyMaterial = new THREE.MeshStandardMaterial({ color: 0xff5c7c, flatShading: true });
+
+    const particles = [];
+    const particleGeometry = new THREE.SphereGeometry(0.15, 6, 6);
+    const particleMaterial = new THREE.MeshStandardMaterial({ color: 0xffd16b, emissive: 0xff7d4f });
+
+    const mouse = new THREE.Vector2(0, 0);
+    const keys = { w: false, s: false };
+
+    const healthFill = document.getElementById("healthFill");
+    const altitudeLabel = document.getElementById("altitude");
+    const speedLabel = document.getElementById("speed");
+
+    let lastShot = 0;
+
+    const spawnEnemy = () => {
+      const enemy = new THREE.Mesh(enemyGeometry, enemyMaterial);
+      enemy.position.set(
+        player.object.position.x + (Math.random() - 0.5) * 160,
+        18 + Math.random() * 20,
+        player.object.position.z + (Math.random() - 0.5) * 160
+      );
+      enemy.userData = {
+        velocity: new THREE.Vector3(),
+        mode: Math.random() > 0.5 ? "chase" : "orbit",
+        angle: Math.random() * Math.PI * 2,
+        radius: 12 + Math.random() * 10
+      };
+      scene.add(enemy);
+      enemies.push(enemy);
+    };
+
+    const spawnParticles = (position) => {
+      for (let i = 0; i < 12; i++) {
+        const particle = new THREE.Mesh(particleGeometry, particleMaterial.clone());
+        particle.position.copy(position);
+        particle.userData = {
+          velocity: new THREE.Vector3(
+            (Math.random() - 0.5) * 6,
+            Math.random() * 4,
+            (Math.random() - 0.5) * 6
+          ),
+          life: 1.2
+        };
+        scene.add(particle);
+        particles.push(particle);
+      }
+    };
+
+    const getTerrainHeight = (x, z) => {
+      const nx = (x + noiseSeed) * 0.015;
+      const nz = (z + noiseSeed) * 0.015;
+      return perlin(nx, nz) * 18 + perlin(nx * 2.2, nz * 2.2) * 6 - 12;
+    };
+
+    const updatePlayerPhysics = (dt) => {
+      const maxSpeed = 42;
+      const throttleTarget = THREE.MathUtils.clamp(player.throttle + (keys.w ? 0.5 * dt : 0) - (keys.s ? 0.5 * dt : 0), 0.2, 1);
+      player.throttle += (throttleTarget - player.throttle) * 0.5;
+
+      const pitchInput = -mouse.y * 0.8;
+      const rollInput = -mouse.x * 0.9;
+      player.pitchSpeed = THREE.MathUtils.lerp(player.pitchSpeed, pitchInput, 0.08);
+      player.rollSpeed = THREE.MathUtils.lerp(player.rollSpeed, rollInput, 0.08);
+
+      const pitchQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), player.pitchSpeed * dt);
+      const rollQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), player.rollSpeed * dt);
+      player.object.quaternion.multiply(pitchQuat).multiply(rollQuat);
+
+      const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(player.object.quaternion);
+      const desiredVelocity = forward.multiplyScalar(maxSpeed * player.throttle);
+      player.velocity.lerp(desiredVelocity, 0.02);
+
+      player.object.position.addScaledVector(player.velocity, dt);
+
+      const altitude = player.object.position.y - getTerrainHeight(player.object.position.x, player.object.position.z);
+      if (altitude < 2) {
+        player.health = Math.max(0, player.health - 20 * dt);
+        player.object.position.y += (2 - altitude) * 0.6;
+      }
+
+      camera.position.copy(player.object.position).add(new THREE.Vector3(0, 6, 12).applyQuaternion(player.object.quaternion));
+      camera.lookAt(player.object.position.clone().add(forward.multiplyScalar(12)));
+    };
+
+    const updateBullets = (dt, time) => {
+      for (let i = bullets.length - 1; i >= 0; i--) {
+        const bullet = bullets[i];
+        bullet.userData.life -= dt;
+        bullet.position.addScaledVector(bullet.userData.velocity, dt);
+        if (bullet.userData.life <= 0) {
+          scene.remove(bullet);
+          bullets.splice(i, 1);
+          continue;
+        }
+      }
+
+      if (time - lastShot > 0.18 && mouse.isDown) {
+        lastShot = time;
+        const bullet = new THREE.Mesh(bulletGeometry, bulletMaterial);
+        const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(player.object.quaternion);
+        bullet.position.copy(player.object.position).addScaledVector(forward, 2);
+        bullet.userData = {
+          velocity: forward.multiplyScalar(90),
+          life: 2
+        };
+        scene.add(bullet);
+        bullets.push(bullet);
+      }
+    };
+
+    const updateEnemies = (dt) => {
+      if (enemies.length < 6 && Math.random() < 0.02) {
+        spawnEnemy();
+      }
+      enemies.forEach((enemy) => {
+        const data = enemy.userData;
+        if (data.mode === "chase") {
+          const toPlayer = player.object.position.clone().sub(enemy.position).normalize();
+          data.velocity.lerp(toPlayer.multiplyScalar(18), 0.02);
+        } else {
+          data.angle += dt * 0.6;
+          const target = player.object.position.clone().add(new THREE.Vector3(Math.cos(data.angle) * data.radius, 8, Math.sin(data.angle) * data.radius));
+          const toTarget = target.sub(enemy.position).normalize();
+          data.velocity.lerp(toTarget.multiplyScalar(14), 0.02);
+        }
+        enemy.position.addScaledVector(data.velocity, dt);
+        enemy.lookAt(player.object.position);
+      });
+    };
+
+    const updateCollisions = () => {
+      const playerBox = new THREE.Box3().setFromObject(player.object);
+      for (let i = enemies.length - 1; i >= 0; i--) {
+        const enemy = enemies[i];
+        const enemyBox = new THREE.Box3().setFromObject(enemy);
+        if (playerBox.intersectsBox(enemyBox)) {
+          player.health = Math.max(0, player.health - 25);
+          spawnParticles(enemy.position.clone());
+          scene.remove(enemy);
+          enemies.splice(i, 1);
+          continue;
+        }
+        for (let j = bullets.length - 1; j >= 0; j--) {
+          const bullet = bullets[j];
+          const bulletBox = new THREE.Box3().setFromObject(bullet);
+          if (bulletBox.intersectsBox(enemyBox)) {
+            spawnParticles(enemy.position.clone());
+            scene.remove(enemy);
+            enemies.splice(i, 1);
+            scene.remove(bullet);
+            bullets.splice(j, 1);
+            break;
+          }
+        }
+      }
+    };
+
+    const updateParticles = (dt) => {
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const particle = particles[i];
+        particle.userData.life -= dt;
+        particle.position.addScaledVector(particle.userData.velocity, dt);
+        particle.material.opacity = Math.max(0, particle.userData.life / 1.2);
+        particle.material.transparent = true;
+        if (particle.userData.life <= 0) {
+          scene.remove(particle);
+          particles.splice(i, 1);
+        }
+      }
+    };
+
+    const updateHud = () => {
+      const altitude = Math.max(0, Math.round(player.object.position.y - getTerrainHeight(player.object.position.x, player.object.position.z)));
+      altitudeLabel.textContent = altitude.toString().padStart(4, "0");
+      const speed = Math.round(player.velocity.length() * 7.2);
+      speedLabel.textContent = speed.toString().padStart(3, "0");
+      healthFill.style.width = `${player.health}%`;
+    };
+
+    let lastTime = performance.now() / 1000;
+    const update = (time) => {
+      const dt = Math.min(0.033, time - lastTime);
+      lastTime = time;
+
+      updatePlayerPhysics(dt);
+      updateTerrain(player.object.position.x, player.object.position.z);
+      updateBullets(dt, time);
+      updateEnemies(dt);
+      updateCollisions();
+      updateParticles(dt);
+      updateHud();
+    };
+
+    const render = () => {
+      renderer.render(scene, camera);
+    };
+
+    const animate = (timeMs) => {
+      const time = timeMs / 1000;
+      update(time);
+      render();
+      requestAnimationFrame(animate);
+    };
+
+    const onResize = () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    };
+
+    window.addEventListener("resize", onResize);
+    window.addEventListener("mousemove", (event) => {
+      const x = (event.clientX / window.innerWidth) * 2 - 1;
+      const y = (event.clientY / window.innerHeight) * 2 - 1;
+      mouse.set(x, y);
+    });
+    window.addEventListener("mousedown", (event) => {
+      if (event.button === 0) mouse.isDown = true;
+    });
+    window.addEventListener("mouseup", (event) => {
+      if (event.button === 0) mouse.isDown = false;
+    });
+    window.addEventListener("keydown", (event) => {
+      if (event.code === "KeyW") keys.w = true;
+      if (event.code === "KeyS") keys.s = true;
+    });
+    window.addEventListener("keyup", (event) => {
+      if (event.code === "KeyW") keys.w = false;
+      if (event.code === "KeyS") keys.s = false;
+    });
+
+    player.object.position.set(0, 24, 0);
+    updateTerrain(0, 0);
+    animate(0);
+  </script>
+</body>
+</html>
